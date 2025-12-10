@@ -1,40 +1,33 @@
-// Un solo listener que se activa cuando el HTML está listo.
 document.addEventListener('DOMContentLoaded', async () => {
-
-    // --- REGLA #1: EL GUARDIA DE SEGURIDAD ---
     const token = localStorage.getItem('token');
-    if (!token) {
-        window.location.href = '/login'; 
-        return; // Detiene la ejecución del resto del script.
-    }
-
-    // --- CÓDIGO PARA CARGAR LOS ALUMNOS DEL GRUPO ---
-    const urlParams = new URLSearchParams(window.location.search);
-    const grupoId = parseInt(urlParams.get('grupoId'));
-    const mensajeDiv = document.getElementById('mensaje-asistencia');
+    const BASE_URL = window.location.protocol + '//' + window.location.hostname + ':3000';
     
-    if (!grupoId) {
-        mensajeDiv.textContent = 'ID de grupo no encontrado en la URL.';
-        mensajeDiv.className = 'mensaje red';
-        mensajeDiv.style.display = 'block';
+    if (!token) {
+        window.location.href = `${BASE_URL}/login.html`;
         return;
     }
 
-    // Apuntamos al <tbody> de la nueva tabla
-    const alumnosTbody = document.getElementById('alumnos-lista-asistencia');
+    const urlParams = new URLSearchParams(window.location.search);
+    const grupoId = parseInt(urlParams.get('grupoId'));
+
+    if (!grupoId) {
+        document.getElementById('mensaje-asistencia').textContent = 'ID de grupo no encontrado.';
+        return;
+    }
 
     try {
-        const response = await fetch('/api/dashboard', {
+        const response = await fetch(`${BASE_URL}/api/dashboard`, {
             method: 'GET',
             headers: { 'Authorization': `Bearer ${token}` }
         });
 
         if (response.ok) {
             const data = await response.json();
+            // Lógica original segura: Buscar el grupo
             const grupo = data.grupos.find(g => g.id === grupoId);
             
             if (grupo) {
-                // Llenar la información de la página con los datos del grupo
+                // Llenar datos del encabezado
                 document.getElementById('nombre-grupo').textContent = `Pase de Lista: ${grupo.nombre}`;
                 
                 const hoy = new Date();
@@ -42,135 +35,113 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const fechaFormateada = hoy.toLocaleDateString('es-ES', opciones);
                 document.getElementById('fecha-actual').textContent = fechaFormateada.charAt(0).toUpperCase() + fechaFormateada.slice(1);
                 
-                // --- ¡LÓGICA DE DIBUJADO MODIFICADA! ---
-                if (grupo.alumnos.length > 0) {
-                    // Limpiar el "Cargando..."
-                    alumnosTbody.innerHTML = ''; 
-                    
-                    // Ordenar alumnos por apellido paterno
-                    const alumnosOrdenados = grupo.alumnos.sort((a, b) => 
-                        a.apellidoPaterno.localeCompare(b.apellidoPaterno)
-                    );
-
-                    alumnosOrdenados.forEach((alumno, index) => {
-                        const tr = document.createElement('tr');
-                        tr.className = 'alumno-row';
-                        tr.innerHTML = `
-                            <td>${index + 1}</td>
-                            <td>${alumno.apellidoPaterno} ${alumno.apellidoMaterno}, ${alumno.nombre}</td>
-                            <td>
-                                <div class="btn-toggle-group">
-                                    <!-- Botón Presente (activo por defecto) -->
-                                    <button type="button" class="btn-asistencia presente active" data-value="1">Presente</button>
-                                    <!-- Botón Ausente -->
-                                    <button type="button" class="btn-asistencia ausente" data-value="0">Ausente</button>
-                                    <!-- Input oculto que guarda el valor (1 o 0) -->
-                                    <input type="hidden" class="asistencia-input" value="1" data-alumno-id="${alumno.id}">
-                                </div>
-                            </td>
-                        `;
-                        alumnosTbody.appendChild(tr);
-                    });
+                // --- AQUÍ ESTÁ EL DISEÑO AESTHETIC ---
+                const alumnosLista = document.getElementById('alumnos-lista-asistencia');
+                
+                if (grupo.alumnos && grupo.alumnos.length > 0) {
+                    alumnosLista.innerHTML = `
+                        <div style="background: white; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); overflow: hidden;">
+                            <table class="aesthetic-table" style="width: 100%; border-collapse: collapse;">
+                                <thead>
+                                    <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0;">
+                                        <th style="padding: 15px; text-align: left; color: #64748b;">Estudiante</th>
+                                        <th style="padding: 15px; text-align: right; color: #64748b;">Estado</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${grupo.alumnos.map((alumno, index) => `
+                                        <tr style="border-bottom: 1px solid #f1f5f9;">
+                                            <td style="padding: 15px; font-weight: 500; color: #334155;">
+                                                <span style="color: #94a3b8; margin-right: 10px; font-size: 0.9em;">${index + 1}.</span> 
+                                                ${alumno.apellidoPaterno} ${alumno.apellidoMaterno}, ${alumno.nombre}
+                                            </td>
+                                            <td style="padding: 15px; text-align: right;">
+                                                <select name="asistencia" data-alumno-id="${alumno.id}" 
+                                                    style="padding: 8px 12px; border-radius: 8px; border: 1px solid #cbd5e1; background-color: #fff; font-weight: 500; color: #1e293b; cursor: pointer;">
+                                                    <option value="1">✅ Presente</option>
+                                                    <option value="2">⚠️ Retardo</option>
+                                                    <option value="0">❌ Falta</option>
+                                                </select>
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    `;
                 } else {
-                    alumnosTbody.innerHTML = '<tr><td colspan="3" style="text-align: center; padding: 40px; color: #6b7280;">No hay alumnos en este grupo.</td></tr>';
+                    alumnosLista.innerHTML = '<p style="padding: 20px; text-align: center; color: #64748b;">No hay alumnos en este grupo.</p>';
                 }
+                // --- FIN DISEÑO AESTHETIC ---
+
             } else {
-                mensajeDiv.textContent = 'Grupo no encontrado.';
-                mensajeDiv.className = 'mensaje red';
-                mensajeDiv.style.display = 'block';
+                document.getElementById('mensaje-asistencia').textContent = 'Grupo no encontrado.';
             }
         } else {
-            // Si el token es inválido o expiró, nos vamos al login
+            // Token invalido
             localStorage.removeItem('token');
-            window.location.href = '/login';
+            window.location.href = `${BASE_URL}/login.html`;
         }
     } catch (error) {
-        mensajeDiv.textContent = 'Error de conexión con el servidor.';
-        mensajeDiv.className = 'mensaje red';
-        mensajeDiv.style.display = 'block';
+        document.getElementById('mensaje-asistencia').textContent = 'Error de conexión con el servidor.';
         console.error('Error:', error);
     }
+});
 
-    // --- ¡NUEVO LISTENER! Para los botones de toggle (Presente/Ausente) ---
-    alumnosTbody.addEventListener('click', (e) => {
-        // Verificar si se hizo clic en un botón de asistencia
-        if (e.target.classList.contains('btn-asistencia')) {
-            const botonClickeado = e.target;
-            const grupoDeBotones = botonClickeado.closest('.btn-toggle-group');
-            
-            // 1. Quitar 'active' de ambos botones (hermanos)
-            grupoDeBotones.querySelectorAll('.btn-asistencia').forEach(btn => {
-                btn.classList.remove('active');
-            });
-
-            // 2. Poner 'active' solo en el botón clickeado
-            botonClickeado.classList.add('active');
-
-            // 3. Actualizar el valor del input oculto
-            const inputOculto = grupoDeBotones.querySelector('.asistencia-input');
-            inputOculto.value = botonClickeado.dataset.value; // "1" o "0"
-        }
-    });
-
-    // --- LÓGICA PARA ENVIAR EL FORMULARIO (MODIFICADA) ---
-    document.getElementById('asistenciaForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        
-        // --- MODIFICADO: Leer los inputs ocultos ---
-        const inputs = document.querySelectorAll('.asistencia-input');
-        
-        if (inputs.length === 0) {
-            mensajeDiv.textContent = 'Error: No se puede pasar lista sin alumnos.';
-            mensajeDiv.className = 'mensaje red';
-            mensajeDiv.style.display = 'block';
-            return;
-        }
-
-        // Crear el array de asistencias leyendo los inputs ocultos
-        const asistencias = Array.from(inputs).map(input => ({
-            alumnoId: parseInt(input.dataset.alumnoId),
-            asistio: parseInt(input.value) // 1 o 0
-        }));
-
-        try {
-            const response = await fetch('/api/asistencia', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify(asistencias)
-            });
-
-            const responseData = await response.json();
-            if (response.ok) {
-                mensajeDiv.textContent = responseData.message;
-                mensajeDiv.className = 'mensaje green'; // Usar clases de styles.css
-                mensajeDiv.style.display = 'block';
-                // Desactivar el botón para evitar doble envío
-                e.target.querySelector('button[type="submit"]').disabled = true;
-                e.target.querySelector('button[type="submit"]').textContent = 'Asistencia Guardada';
-
-            } else {
-                mensajeDiv.textContent = responseData.message || 'Error al registrar la asistencia.';
-                mensajeDiv.className = 'mensaje red';
-                mensajeDiv.style.display = 'block';
-            }
-        } catch (error) {
-            mensajeDiv.textContent = 'Error de conexión con el servidor.';
-            mensajeDiv.className = 'mensaje red';
-            mensajeDiv.style.display = 'block';
-            console.error('Error:', error);
-        }
-    });
-
-    // --- LÓGICA PARA EL BOTÓN DE CERRAR SESIÓN ---
-    const cerrarSesionBtn = document.getElementById('cerrarSesion');
-    if (cerrarSesionBtn) {
-        cerrarSesionBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            localStorage.removeItem('token');
-            window.location.href = '/login';
-        });
+// Lógica de Envío (POST) - Sin cambios, solo asegurando Bearer Token
+document.getElementById('asistenciaForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    // Buscar los selects que acabamos de generar
+    const selects = document.querySelectorAll('select[name="asistencia"]');
+    
+    if (selects.length === 0) {
+        const msg = document.getElementById('mensaje-asistencia');
+        msg.textContent = 'No hay alumnos para guardar.';
+        msg.className = 'mensaje red';
+        msg.style.display = 'block';
+        return;
     }
+
+    const asistencias = Array.from(selects).map(select => ({
+        alumnoId: parseInt(select.getAttribute('data-alumno-id')),
+        asistio: parseInt(select.value)
+    }));
+
+    const token = localStorage.getItem('token');
+    const mensajeDiv = document.getElementById('mensaje-asistencia');
+    const BASE_URL = window.location.protocol + '//' + window.location.hostname + ':3000';
+
+    try {
+        const response = await fetch(`${BASE_URL}/api/asistencia`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify(asistencias)
+        });
+
+        const responseData = await response.json();
+        mensajeDiv.style.display = 'block';
+        
+        if (response.ok) {
+            mensajeDiv.textContent = '¡Asistencia guardada correctamente!';
+            mensajeDiv.className = 'mensaje green';
+            setTimeout(() => window.location.href = 'dashboard.html', 1500);
+        } else {
+            mensajeDiv.textContent = responseData.message || 'Error al guardar.';
+            mensajeDiv.className = 'mensaje red';
+        }
+    } catch (error) {
+        mensajeDiv.textContent = 'Error de conexión.';
+        mensajeDiv.className = 'mensaje red';
+        mensajeDiv.style.display = 'block';
+    }
+});
+
+document.getElementById('cerrarSesion').addEventListener('click', (e) => {
+    e.preventDefault();
+    localStorage.removeItem('token');
+    window.location.href = 'login.html';
 });

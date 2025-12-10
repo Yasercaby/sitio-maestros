@@ -7,528 +7,446 @@ try {
     const jwt = require('jsonwebtoken');
     const cors = require('cors');
     const path = require('path');
-    const { stringify } = require('csv-stringify');
-    const { Worker } = require('worker_threads');
-
-    // Importar la conexión MySQL directamente desde db.js
-    const db = require('../MODELO/db.js'); // db ahora es la conexión MySQL
-    console.log("--- server.js (MySQL Local): Módulos importados, incluyendo db.js (MySQL). ---");
+    
+    // Importar la conexión MySQL
+    const db = require('../MODELO/db.js'); 
+    console.log("--- server.js (MySQL Local): Módulos importados. ---");
 
     const app = express();
-    const port = 3000; // Puerto estándar para local
-    const secretKey = 'tu_clave_secreta_aqui'; // Considera usar variables de entorno
+    const port = 3000; 
+    const secretKey = 'tu_clave_secreta_aqui'; 
 
-    // Middlewares esenciales
-    app.use(express.static(path.join(__dirname, '../VISTA'))); // Servir archivos estáticos desde VISTA
-    app.use(bodyParser.json()); // Para entender peticiones JSON
-    app.use(cors()); // Para permitir peticiones desde el frontend
-    console.log("--- server.js (MySQL Local): Middlewares configurados ---");
+    // Middlewares
+    app.use(express.static(path.join(__dirname, '../VISTA')));
+    app.use(bodyParser.json());
+    app.use(cors());
 
-    // --- Middleware para verificar el token JWT ---
+    // --- Middleware para verificar Token ---
     const verificarToken = (req, res, next) => {
         const authHeader = req.headers['authorization'];
-        // Verificar si el header existe y empieza con 'Bearer '
         const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
-        if (!token) {
-            return res.status(403).json({ message: 'Acceso denegado: Token no proporcionado o inválido.' });
-        }
+        if (!token) return res.status(403).json({ message: 'Acceso denegado.' });
+
         jwt.verify(token, secretKey, (err, decoded) => {
-            if (err) {
-                // Token expirado o firma inválida
-                return res.status(401).json({ message: 'Acceso denegado: Token inválido o expirado.' });
-            }
-            req.maestro = decoded; // Añadir info del maestro al request
-            next(); // Continuar a la ruta protegida
+            if (err) return res.status(401).json({ message: 'Token inválido.' });
+            req.maestro = decoded;
+            next();
         });
     };
 
-    // --- RUTAS PARA SERVIR PÁGINAS HTML ---
-    app.get('/', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/index.html'))); // <-- Corregido para apuntar a index.html
+    // ==========================================
+    //      1. RUTAS DE NAVEGACIÓN (HTML)
+    // ==========================================
+    app.get('/', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/index.html')));
     app.get('/login', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/login.html')));
     app.get('/registro', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/registro.html')));
     app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/dashboard.html')));
+    
+    // Rutas de los botones de grupo
     app.get('/asistencia', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/asistencia.html')));
-    app.get('/calificaciones', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/calificaciones.html')));
     app.get('/gestion', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/gestion.html')));
     app.get('/historial', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/historial.html')));
+    app.get('/calificaciones', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/calificaciones.html')));
     app.get('/reporte-faltas', (req, res) => res.sendFile(path.join(__dirname, '../VISTA/reporte-faltas.html')));
-    console.log("--- server.js (MySQL Local): Rutas HTML definidas ---");
 
-    // --- Rutas de la API (Usando 'db.query' con MySQL y '?') ---
 
-    // REGISTRO de nuevo maestro
+    // ==========================================
+    //               2. RUTAS API
+    // ==========================================
+
+    // --- AUTENTICACIÓN ---
     app.post('/api/registro', (req, res) => {
         const { nombre, email, contrasena } = req.body;
         if (!nombre || !email || !contrasena) return res.status(400).json({ message: 'Faltan datos.' });
-        try {
-            const hash = bcrypt.hashSync(contrasena, 10);
-            const sql = 'INSERT INTO Maestros (nombre, email, contrasena) VALUES (?, ?, ?)';
-            db.query(sql, [nombre, email, hash], (err, result) => {
-                if (err) {
-                    console.error("Error en /api/registro:", err);
-                    if (err.code === 'ER_DUP_ENTRY') {
-                        return res.status(409).json({ message: 'El correo ya está registrado.' });
-                    }
-                    return res.status(500).json({ message: 'Error en el servidor durante el registro.' });
-                }
-                res.status(201).json({ message: 'Maestro registrado exitosamente. Ahora puedes iniciar sesión.' });
-            });
-        } catch (bcryptError) {
-            console.error("Error en bcrypt:", bcryptError);
-            res.status(500).json({ message: 'Error interno al procesar contraseña.' });
-        }
+        
+        const hash = bcrypt.hashSync(contrasena, 10);
+        const sql = 'INSERT INTO Maestros (nombre, email, contrasena) VALUES (?, ?, ?)';
+        
+        db.query(sql, [nombre, email, hash], (err) => {
+            if (err) {
+                if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'El correo ya existe.' });
+                return res.status(500).json({ message: 'Error en servidor.' });
+            }
+            res.status(201).json({ message: 'Registro exitoso.' });
+        });
     });
 
-    // LOGIN de maestro
     app.post('/api/login', (req, res) => {
         const { email, contrasena } = req.body;
-        if (!email || !contrasena) return res.status(400).json({ message: 'Faltan datos.' });
-        try {
-            const sql = 'SELECT * FROM Maestros WHERE email = ?';
-            db.query(sql, [email], (err, results) => {
-                if (err) {
-                    console.error("Error en /api/login DB query:", err);
-                    return res.status(500).json({ message: 'Error consultando la base de datos.' });
-                }
-                if (results.length === 0) {
-                    return res.status(401).json({ message: 'Correo o contraseña incorrectos.' });
-                }
-                const maestro = results[0];
-                const match = bcrypt.compareSync(contrasena, maestro.contrasena);
-                if (!match) {
-                    return res.status(401).json({ message: 'Correo o contraseña incorrectos.' });
-                }
-                const token = jwt.sign({ id: maestro.id, email: maestro.email }, secretKey, { expiresIn: '1h' });
-                res.status(200).json({ token }); // Enviar solo el token
-            });
-        } catch (error) {
-             console.error("Error inesperado en /api/login:", error);
-             res.status(500).json({ message: 'Error interno inesperado.' });
-        }
+        const sql = 'SELECT * FROM Maestros WHERE email = ?';
+        
+        db.query(sql, [email], (err, results) => {
+            if (err || results.length === 0) return res.status(401).json({ message: 'Credenciales incorrectas.' });
+            
+            const maestro = results[0];
+            if (!bcrypt.compareSync(contrasena, maestro.contrasena)) return res.status(401).json({ message: 'Credenciales incorrectas.' });
+            
+            const token = jwt.sign({ id: maestro.id, email: maestro.email }, secretKey, { expiresIn: '4h' });
+            res.status(200).json({ token, message: 'Login correcto' });
+        });
     });
 
-    // OBTENER DATOS PARA EL DASHBOARD
-     app.get('/api/dashboard', verificarToken, (req, res) => {
-         const maestroId = req.maestro.id;
-         try {
-             const sql = `SELECT g.id AS grupo_id, g.nombre AS grupo_nombre, a.id AS alumno_id, a.nombre AS alumno_nombre, a.apellidoPaterno, a.apellidoMaterno FROM Grupos g LEFT JOIN Alumnos a ON g.id = a.grupo_id WHERE g.maestro_id = ? ORDER BY g.nombre, a.apellidoPaterno, a.nombre`;
-             db.query(sql, [maestroId], (err, results) => {
-                 if (err) {
-                     console.error("Error en /api/dashboard DB query:", err);
-                     return res.status(500).json({ message: 'Error al obtener datos del dashboard.' });
-                 }
-                 const grupos = results.reduce((acc, row) => {
-                     acc[row.grupo_id] = acc[row.grupo_id] || { id: row.grupo_id, nombre: row.grupo_nombre, alumnos: [] };
-                     if (row.alumno_id) {
-                         acc[row.grupo_id].alumnos.push({
-                             id: row.alumno_id, nombre: row.alumno_nombre,
-                             apellidoPaterno: row.apellidoPaterno,
-                             apellidoMaterno: row.apellidoMaterno
-                         });
-                     }
-                     return acc;
-                 }, {});
-                 res.status(200).json({ grupos: Object.values(grupos) });
-             });
-         } catch(error) {
-              console.error("Error inesperado en /api/dashboard:", error);
-              res.status(500).json({ message: 'Error interno inesperado.' });
-         }
-     });
-
-    // CREAR UN NUEVO GRUPO
-     app.post('/api/grupos', verificarToken, (req, res) => {
-        const { nombre } = req.body;
+    // --- DASHBOARD (GRUPOS Y ALUMNOS) ---
+    app.get('/api/dashboard', verificarToken, (req, res) => {
         const maestroId = req.maestro.id;
-        if (!nombre) return res.status(400).json({ message: 'El nombre del grupo es requerido.' });
-        try {
-            const sql = 'INSERT INTO Grupos (nombre, maestro_id) VALUES (?, ?)';
-            db.query(sql, [nombre, maestroId], (err, result) => {
-                if (err) {
-                    console.error("Error en /api/grupos POST:", err);
-                    return res.status(500).json({ message: 'Error al crear el grupo.' });
+        const sql = `
+            SELECT g.id AS grupo_id, g.nombre AS grupo_nombre, g.is_pinned, g.horario_inicio, g.horario_fin, g.dias,
+            a.id AS alumno_id, a.nombre AS alumno_nombre, a.apellidoPaterno, a.apellidoMaterno, a.matricula
+            FROM Grupos g LEFT JOIN Alumnos a ON g.id = a.grupo_id 
+            WHERE g.maestro_id = ?`; 
+        
+        db.query(sql, [maestroId], (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error al cargar dashboard.' });
+            
+            // 1. Agrupar datos
+            const gruposMap = results.reduce((acc, row) => {
+                acc[row.grupo_id] = acc[row.grupo_id] || { 
+                    id: row.grupo_id, 
+                    nombre: row.grupo_nombre, 
+                    is_pinned: row.is_pinned,
+                    horario: (row.dias && row.horario_inicio) ? `${row.dias} | ${row.horario_inicio}-${row.horario_fin}` : null,
+                    horario_inicio: row.horario_inicio,
+                    horario_fin: row.horario_fin,
+                    dias: row.dias,
+                    alumnos: [] 
+                };
+                if (row.alumno_id) {
+                    acc[row.grupo_id].alumnos.push({
+                        id: row.alumno_id, 
+                        nombre: row.alumno_nombre,
+                        apellidoPaterno: row.apellidoPaterno, 
+                        apellidoMaterno: row.apellidoMaterno,
+                        matricula: row.matricula // ¡Incluimos la matrícula aquí también!
+                    });
                 }
-                res.status(201).json({ message: 'Grupo creado exitosamente.', id: result.insertId });
-            });
-        } catch (error) {
-             console.error("Error inesperado en /api/grupos POST:", error);
-             res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
+                return acc;
+            }, {});
 
-    // ELIMINAR UN GRUPO
-     app.delete('/api/grupos/:grupoId', verificarToken, (req, res) => {
+            // 2. Convertir a Array y ORDENAR (Anclados primero)
+            const gruposArray = Object.values(gruposMap);
+            gruposArray.sort((a, b) => {
+                if (b.is_pinned !== a.is_pinned) {
+                    return b.is_pinned - a.is_pinned;
+                }
+                return a.nombre.localeCompare(b.nombre);
+            });
+
+            res.status(200).json({ grupos: gruposArray });
+        });
+    });
+
+    // --- GESTIÓN DE GRUPOS ---
+    app.post('/api/grupos', verificarToken, (req, res) => {
+        const { nombre, horarioInicio, horarioFin, dias } = req.body;
+        const maestroId = req.maestro.id;
+        if (!nombre) return res.status(400).json({ message: 'Falta nombre.' });
+        
+        db.query('INSERT INTO Grupos (nombre, maestro_id, horario_inicio, horario_fin, dias) VALUES (?, ?, ?, ?, ?)', 
+            [nombre, maestroId, horarioInicio, horarioFin, dias], (err, result) => {
+            if (err) return res.status(500).json({ message: 'Error al crear grupo.' });
+            res.status(201).json({ message: 'Grupo creado.', id: result.insertId });
+        });
+    });
+
+    app.delete('/api/grupos/:id', verificarToken, (req, res) => {
+        const maestroId = req.maestro.id;
+        const grupoId = req.params.id;
+        db.query('DELETE FROM Grupos WHERE id = ? AND maestro_id = ?', [grupoId, maestroId], (err) => {
+            if (err) return res.status(500).json({ message: 'Error al eliminar.' });
+            res.status(200).json({ message: 'Grupo eliminado.' });
+        });
+    });
+
+    app.put('/api/grupos/:id/pin', verificarToken, (req, res) => {
+        const { is_pinned } = req.body;
+        const grupoId = req.params.id;
+        const maestroId = req.maestro.id;
+        db.query('UPDATE Grupos SET is_pinned = ? WHERE id = ? AND maestro_id = ?', [is_pinned, grupoId, maestroId], (err) => {
+            if (err) return res.status(500).json({ message: 'Error al anclar.' });
+            res.status(200).json({ message: 'Estado actualizado.' });
+        });
+    });
+
+    // --- GESTIÓN DE ALUMNOS (CON MATRÍCULA) ---
+    app.post('/api/alumnos', verificarToken, (req, res) => {
+        const { nombre, apellidoPaterno, apellidoMaterno, grupoId, matricula } = req.body;
+        const maestroId = req.maestro.id;
+        
+        db.query('SELECT id FROM Grupos WHERE id = ? AND maestro_id = ?', [grupoId, maestroId], (err, results) => {
+            if (err || results.length === 0) return res.status(403).json({ message: 'No autorizado.' });
+            
+            // Insertar con Matrícula
+            const sql = 'INSERT INTO Alumnos (nombre, apellidoPaterno, apellidoMaterno, grupo_id, matricula) VALUES (?, ?, ?, ?, ?)';
+            db.query(sql, [nombre, apellidoPaterno, apellidoMaterno, grupoId, matricula], (insertErr) => {
+                if (insertErr) return res.status(500).json({ message: 'Error al insertar alumno.' });
+                res.status(201).json({ message: 'Alumno agregado.' });
+            });
+        });
+    });
+
+    app.delete('/api/alumnos/:id', verificarToken, (req, res) => {
+        const alumnoId = req.params.id;
+        db.query('DELETE FROM Alumnos WHERE id = ?', [alumnoId], (err) => {
+            if (err) return res.status(500).json({ message: 'Error al eliminar.' });
+            res.status(200).json({ message: 'Alumno eliminado.' });
+        });
+    });
+
+    // --- ASISTENCIA ---
+    app.post('/api/asistencia', verificarToken, (req, res) => {
+        const asistencias = req.body; 
+        if (!Array.isArray(asistencias)) return res.status(400).json({ message: 'Datos incorrectos.' });
+        
+        const values = asistencias.map(a => [a.alumnoId, new Date(), a.asistio]);
+        db.query('INSERT INTO Asistencia (alumno_id, fecha, presente) VALUES ?', [values], (err) => {
+            if (err) return res.status(500).json({ message: 'Error al guardar asistencia.' });
+            res.status(201).json({ message: 'Asistencia guardada.' });
+        });
+    });
+
+    app.get('/api/historial/:grupoId', verificarToken, (req, res) => {
         const { grupoId } = req.params;
         const maestroId = req.maestro.id;
-        try {
-            const checkSql = 'SELECT id FROM Grupos WHERE id = ? AND maestro_id = ?';
-            db.query(checkSql, [grupoId, maestroId], (err, results) => {
-                if (err) return res.status(500).json({ message: 'Error verificando grupo.' });
-                if (results.length === 0) return res.status(404).json({ message: 'Grupo no encontrado o no autorizado.' });
+        const query = `
+            SELECT al.nombre as alumno_nombre, al.apellidoPaterno, al.apellidoMaterno, al.matricula,
+            DATE_FORMAT(a.fecha, '%Y-%m-%d') as fecha, a.presente, a.id as asistencia_id, a.justificante 
+            FROM Asistencia a
+            INNER JOIN Alumnos al ON a.alumno_id = al.id
+            INNER JOIN Grupos g ON al.grupo_id = g.id
+            WHERE g.id = ? AND g.maestro_id = ?
+            ORDER BY a.fecha DESC, al.apellidoPaterno;
+        `;
+        db.query(query, [grupoId, maestroId], (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error historial.' });
+            res.status(200).json(results);
+        });
+    });
 
-                // Asumiendo ON DELETE CASCADE configurado en MySQL
-                const deleteSql = 'DELETE FROM Grupos WHERE id = ?';
-                db.query(deleteSql, [grupoId], (deleteErr, deleteResult) => {
-                    if (deleteErr) {
-                         console.error("Error en /api/grupos DELETE:", deleteErr);
-                         return res.status(500).json({ message: 'Error al eliminar el grupo.' });
-                    }
-                    res.status(200).json({ message: 'Grupo eliminado exitosamente.' });
-                });
-            });
-        } catch (error) {
-            console.error("Error inesperado en /api/grupos DELETE:", error);
-             res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
-
-    // AGREGAR UN NUEVO ALUMNO
-     app.post('/api/alumnos', verificarToken, (req, res) => {
-        const { nombre, apellidoPaterno, apellidoMaterno, grupoId } = req.body;
-        const maestroId = req.maestro.id;
-        if (!nombre || !grupoId) return res.status(400).json({ message: 'Nombre y grupo son requeridos.' });
-        try {
-             const checkGroupSql = 'SELECT id FROM Grupos WHERE id = ? AND maestro_id = ?';
-             db.query(checkGroupSql, [grupoId, maestroId], (checkErr, checkResults) => {
-                  if (checkErr) return res.status(500).json({ message: 'Error verificando grupo.' });
-                  if (checkResults.length === 0) return res.status(403).json({ message: 'No tienes permiso para este grupo.' });
-
-                  const insertSql = 'INSERT INTO Alumnos (nombre, apellidoPaterno, apellidoMaterno, grupo_id) VALUES (?, ?, ?, ?)';
-                  db.query(insertSql, [nombre, apellidoPaterno || null, apellidoMaterno || null, grupoId], (err, result) => {
-                       if (err) {
-                           console.error("Error en /api/alumnos POST:", err);
-                           return res.status(500).json({ message: 'Error al agregar el alumno.' });
-                       }
-                       res.status(201).json({ message: 'Alumno agregado exitosamente.', id: result.insertId });
-                  });
-             });
-        } catch (error) {
-            console.error("Error inesperado en /api/alumnos POST:", error);
-             res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
-
-    // ELIMINAR UN ALUMNO
-     app.delete('/api/alumnos/:alumnoId', verificarToken, (req, res) => {
-         const { alumnoId } = req.params;
-         const maestroId = req.maestro.id;
-         try {
-             const checkSql = `SELECT a.id FROM Alumnos a JOIN Grupos g ON a.grupo_id = g.id WHERE a.id = ? AND g.maestro_id = ?`;
-             db.query(checkSql, [alumnoId, maestroId], (checkErr, checkResults) => {
-                 if (checkErr) return res.status(500).json({ message: 'Error verificando alumno.' });
-                 if (checkResults.length === 0) return res.status(404).json({ message: 'Alumno no encontrado o no pertenece a tus grupos.' });
-
-                 const deleteSql = 'DELETE FROM Alumnos WHERE id = ?';
-                 db.query(deleteSql, [alumnoId], (err, result) => {
-                      if (err) {
-                           console.error("Error en /api/alumnos DELETE:", err);
-                           return res.status(500).json({ message: 'Error al eliminar alumno.' });
-                      }
-                      res.status(200).json({ message: 'Alumno eliminado exitosamente.' });
-                 });
-             });
-         } catch (error) {
-            console.error("Error inesperado en /api/alumnos DELETE:", error);
-             res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
-
-    // REGISTRAR ASISTENCIA
-     app.post('/api/asistencia', verificarToken, (req, res) => {
-        const asistencias = req.body;
-        if (!Array.isArray(asistencias) || asistencias.length === 0) return res.status(400).json({ message: 'Datos inválidos.' });
-        try {
-            const values = asistencias.map(a => [a.alumnoId, new Date(), a.asistio]);
-            const sql = 'INSERT INTO Asistencia (alumno_id, fecha, presente) VALUES ?';
-            db.query(sql, [values], (err, result) => {
-                if (err) {
-                    console.error("Error en /api/asistencia POST:", err);
-                    return res.status(500).json({ message: 'Error al registrar asistencia.' });
-                }
-                res.status(201).json({ message: 'Asistencia registrada.' });
-            });
-        } catch (error) {
-            console.error("Error inesperado en /api/asistencia POST:", error);
-            res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
-
-    // ACTUALIZAR ASISTENCIA
-     app.put('/api/asistencia/:asistenciaId', verificarToken, (req, res) => {
-        const { asistenciaId } = req.params;
+    app.put('/api/asistencia/:id', verificarToken, (req, res) => {
+        const { id } = req.params;
         const { presente, justificante } = req.body;
-        if (typeof presente === 'undefined' || (presente !== 1 && presente !== 0 && typeof presente !== 'boolean')) {
-             return res.status(400).json({ message: 'Estado "presente" inválido.' });
-        }
-        try {
-             const sql = 'UPDATE Asistencia SET presente = ?, justificante = ? WHERE id = ?';
-             db.query(sql, [presente, justificante || null, asistenciaId], (err, result) => {
-                if (err) {
-                    console.error("Error en /api/asistencia PUT:", err);
-                    return res.status(500).json({ message: 'Error al actualizar.' });
-                }
-                 if (result.affectedRows === 0) {
-                      return res.status(404).json({ message: 'Registro no encontrado.' });
-                 }
-                res.status(200).json({ message: 'Registro actualizado.' });
-             });
-        } catch (error) {
-            console.error("Error inesperado en /api/asistencia PUT:", error);
-            res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
+        db.query('UPDATE Asistencia SET presente = ?, justificante = ? WHERE id = ?', [presente, justificante, id], (err) => {
+            if (err) return res.status(500).json({ message: 'Error al actualizar.' });
+            res.status(200).json({ message: 'Actualizado.' });
+        });
+    });
 
-    // ELIMINAR ASISTENCIA
-     app.delete('/api/asistencia/:asistenciaId', verificarToken, (req, res) => {
-          const { asistenciaId } = req.params;
-          try {
-               const sql = 'DELETE FROM Asistencia WHERE id = ?';
-               db.query(sql, [asistenciaId], (err, result) => {
-                   if (err) {
-                        console.error("Error en /api/asistencia DELETE:", err);
-                        return res.status(500).json({ message: 'Error al eliminar.' });
-                   }
-                    if (result.affectedRows === 0) {
-                         return res.status(404).json({ message: 'Registro no encontrado.' });
-                   }
-                    res.status(200).json({ message: 'Registro eliminado.' });
-                 });
-          } catch (error) {
-               console.error("Error inesperado en /api/asistencia DELETE:", error);
-               res.status(500).json({ message: 'Error interno inesperado.' });
-         }
-     });
+    // --- CALIFICACIONES ---
+    app.post('/api/calificaciones', verificarToken, (req, res) => {
+        const califs = req.body;
+        const values = califs.map(c => [c.alumno_id, c.grupo_id, c.unidad, c.calificacion]);
+        const sql = `INSERT INTO Calificaciones (alumno_id, grupo_id, unidad, calificacion) VALUES ? 
+                     ON DUPLICATE KEY UPDATE calificacion = VALUES(calificacion)`;
+        
+        db.query(sql, [values], (err) => {
+            if (err) return res.status(500).json({ message: 'Error al guardar notas.' });
+            res.status(200).json({ message: 'Notas guardadas.' });
+        });
+    });
 
-    // OBTENER CALIFICACIONES
-     app.get('/api/calificaciones/:grupoId', verificarToken, (req, res) => {
+    app.get('/api/calificaciones/:grupoId', verificarToken, (req, res) => {
         const { grupoId } = req.params;
+        db.query('SELECT alumno_id, unidad, calificacion FROM Calificaciones WHERE grupo_id = ?', [grupoId], (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error.' });
+            res.status(200).json(results);
+        });
+    });
+
+    app.get('/api/promedio-final/:grupoId', verificarToken, (req, res) => {
+        const { grupoId } = req.params;
+        const sql = `SELECT a.nombre, a.apellidoPaterno, AVG(c.calificacion) as promedio_final 
+                     FROM Alumnos a LEFT JOIN Calificaciones c ON a.id = c.alumno_id 
+                     WHERE a.grupo_id = ? GROUP BY a.id ORDER BY a.apellidoPaterno`;
+        db.query(sql, [grupoId], (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error promedios.' });
+            res.status(200).json(results);
+        });
+    });
+
+    // --- PARTICIPACIONES ---
+    app.get('/api/participaciones/conteo/:grupoId', verificarToken, (req, res) => {
+        const { grupoId } = req.params;
+        db.query(`SELECT alumno_id, COUNT(*) as total FROM Participaciones WHERE grupo_id = ? GROUP BY alumno_id`, [grupoId], (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error conteo.' });
+            res.status(200).json(results);
+        });
+    });
+
+    app.get('/api/participaciones/detalle/:alumnoId/:grupoId', verificarToken, (req, res) => {
+        const { alumnoId, grupoId } = req.params;
+        db.query(`SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') as fecha FROM Participaciones WHERE alumno_id = ? AND grupo_id = ? ORDER BY fecha DESC`, [alumnoId, grupoId], (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error detalle.' });
+            res.status(200).json(results);
+        });
+    });
+
+    app.post('/api/participaciones', verificarToken, (req, res) => {
+        const { alumnoId, grupoId } = req.body;
         const maestroId = req.maestro.id;
-        try {
-             const checkSql = 'SELECT id FROM Grupos WHERE id = ? AND maestro_id = ?';
-             db.query(checkSql, [grupoId, maestroId], (checkErr, checkRes) => {
-                if(checkErr || checkRes.length === 0) return res.status(403).json({ message: 'Acceso denegado.' });
+        db.query('INSERT INTO Participaciones (alumno_id, grupo_id, maestro_id, fecha) VALUES (?, ?, ?, NOW())', [alumnoId, grupoId, maestroId], (err) => {
+            if (err) return res.status(500).json({ message: 'Error al agregar.' });
+            res.status(201).json({ message: 'Participación agregada.' });
+        });
+    });
 
-                const sql = 'SELECT alumno_id, unidad, calificacion FROM Calificaciones WHERE grupo_id = ?';
-                db.query(sql, [grupoId], (err, results) => {
-                    if (err) {
-                         console.error("Error en /api/calificaciones GET:", err);
-                         return res.status(500).json({ message: 'Error al obtener calificaciones.' });
-                    }
-                    res.status(200).json(results);
-                });
-             });
-        } catch (error) {
-            console.error("Error inesperado en /api/calificaciones GET:", error);
-            res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
+    app.delete('/api/participaciones/:id', verificarToken, (req, res) => {
+        db.query('DELETE FROM Participaciones WHERE id = ?', [req.params.id], (err) => {
+            if (err) return res.status(500).json({ message: 'Error al eliminar.' });
+            res.status(200).json({ message: 'Eliminada.' });
+        });
+    });
 
-    // GUARDAR O ACTUALIZAR CALIFICACIONES
-     app.post('/api/calificaciones', verificarToken, (req, res) => {
-        const calificaciones = req.body;
-        if (!Array.isArray(calificaciones) || calificaciones.length === 0) return res.status(400).json({ message: 'Datos inválidos.' });
-        try {
-            const values = calificaciones.map(c => [c.alumno_id, c.grupo_id, c.unidad, c.calificacion]);
-            const sql = `INSERT INTO Calificaciones (alumno_id, grupo_id, unidad, calificacion) VALUES ? ON DUPLICATE KEY UPDATE calificacion = VALUES(calificacion)`;
-            db.query(sql, [values], (err, result) => {
-                if (err) {
-                    console.error("Error en /api/calificaciones POST:", err);
-                    return res.status(500).json({ message: 'Error al guardar calificaciones.' });
-                }
-                res.status(200).json({ message: 'Calificaciones guardadas/actualizadas.' });
-            });
-        } catch (error) {
-             console.error("Error inesperado en /api/calificaciones POST:", error);
-             res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
-
-    // CALCULAR PROMEDIO FINAL
-     app.get('/api/promedio-final/:grupoId', verificarToken, (req, res) => {
-         const { grupoId } = req.params;
-         const maestroId = req.maestro.id;
-         try {
-             const checkSql = 'SELECT id FROM Grupos WHERE id = ? AND maestro_id = ?';
-             db.query(checkSql, [grupoId, maestroId], (checkErr, checkRes) => {
-                if(checkErr || checkRes.length === 0) return res.status(403).json({ message: 'Acceso denegado.' });
-
-                const query = `SELECT a.id, a.nombre, a.apellidoPaterno, a.apellidoMaterno, COALESCE(AVG(c.calificacion), 0) as promedio_final FROM Alumnos a LEFT JOIN Calificaciones c ON a.id = c.alumno_id AND c.grupo_id = ? WHERE a.grupo_id = ? GROUP BY a.id, a.nombre, a.apellidoPaterno, a.apellidoMaterno ORDER BY a.apellidoPaterno, a.nombre`;
-                db.query(query, [grupoId, grupoId], (err, results) => { // Pasar grupoId dos veces
-                     if (err) {
-                         console.error("Error en /api/promedio-final:", err);
-                         return res.status(500).json({ message: 'Error al calcular promedio.' });
-                     }
-                     res.status(200).json(results);
-                });
-             });
-         } catch (error) {
-              console.error("Error inesperado en /api/promedio-final:", error);
-              res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
-
-    // OBTENER HISTORIAL
-     app.get('/api/historial/:grupoId', verificarToken, (req, res) => {
-         const { grupoId } = req.params;
-         const maestroId = req.maestro.id;
-         try {
-             const query = `SELECT al.nombre as alumno_nombre, al.apellidoPaterno, al.apellidoMaterno, DATE_FORMAT(a.fecha, '%Y-%m-%d') as fecha, a.presente, a.id as asistencia_id, a.justificante FROM Alumnos AS al INNER JOIN Grupos AS g ON al.grupo_id = g.id LEFT JOIN Asistencia AS a ON al.id = a.alumno_id WHERE g.id = ? AND g.maestro_id = ? ORDER BY a.fecha DESC, al.apellidoPaterno, al.nombre;`;
-             db.query(query, [grupoId, maestroId], (err, results) => {
-                 if (err) {
-                     console.error("Error en /api/historial:", err);
-                     return res.status(500).json({ message: 'Error al obtener historial.' });
-                 }
-                 res.status(200).json(results);
-             });
-         } catch (error) {
-             console.error("Error inesperado en /api/historial:", error);
-             res.status(500).json({ message: 'Error interno inesperado.' });
-        }
-     });
-
-    // RUTA PARA REPORTE DE FALTAS (LÓGICA DE SECCIONES)
+    // --- REPORTES ---
     app.get('/api/reporte-faltas', verificarToken, (req, res) => {
         const { grupoId, rango } = req.query;
         const maestroId = req.maestro.id;
-
-        if (!grupoId || !rango) {
-            return res.status(400).json({ message: 'Faltan parámetros grupoId o rango.' });
-        }
-
-        let dateConditionSql;
-        switch (rango) {
-            case '1-semana':
-                dateConditionSql = 'ASIS.fecha BETWEEN (CURDATE() - INTERVAL 7 DAY) AND CURDATE()';
-                break;
-            case '1-mes':
-                dateConditionSql = 'ASIS.fecha BETWEEN (CURDATE() - INTERVAL 1 MONTH) AND (CURDATE() - INTERVAL 8 DAY)';
-                break;
-             case '3-meses':
-                dateConditionSql = 'ASIS.fecha BETWEEN (CURDATE() - INTERVAL 3 MONTH) AND (CURDATE() - INTERVAL 1 MONTH - INTERVAL 1 DAY)';
-                break;
-            case '6-meses':
-                dateConditionSql = 'ASIS.fecha BETWEEN (CURDATE() - INTERVAL 6 MONTH) AND (CURDATE() - INTERVAL 3 MONTH - INTERVAL 1 DAY)';
-                break;
-            case '1-anio':
-                dateConditionSql = 'ASIS.fecha BETWEEN (CURDATE() - INTERVAL 1 YEAR) AND (CURDATE() - INTERVAL 6 MONTH - INTERVAL 1 DAY)';
-                break;
-            default:
-                return res.status(400).json({ message: 'Rango no válido.' });
-        }
-
-        const query = `
-            SELECT A.nombre, A.apellidoPaterno, A.apellidoMaterno, COUNT(ASIS.id) AS total_faltas 
-            FROM Alumnos AS A 
-            JOIN Asistencia AS ASIS ON A.id = ASIS.alumno_id 
-            JOIN Grupos AS G ON A.grupo_id = G.id 
-            WHERE A.grupo_id = ? 
-            AND G.maestro_id = ? 
-            AND ASIS.presente = 0 
-            AND (${dateConditionSql}) 
-            GROUP BY A.id, A.nombre, A.apellidoPaterno, A.apellidoMaterno 
-            ORDER BY total_faltas DESC, A.apellidoPaterno, A.apellidoMaterno, A.nombre;
-        `;
-
-        db.query(query, [grupoId, maestroId], (err, results) => {
-            if (err) {
-                console.error("Error en /api/reporte-faltas GET:", err);
-                return res.status(500).json({ message: 'Error al obtener el reporte de faltas.' });
-            }
-           res.status(200).json(results);
-        });
-    });
-
-    // --- ¡NUEVO SCRIPT PARA CREAR 2500 ASISTENCIAS! ---
-    app.get('/api/crear-asistencias-lote', verificarToken, (req, res) => {
-        const maestroId = req.maestro.id;
-        console.log(`--- /api/crear-asistencias-lote: Iniciando para maestroId ${maestroId} ---`);
-
-        // --- PASO 1: Buscar TODOS los alumnos de este maestro ---
-        const sqlAlumnos = `
-            SELECT a.id FROM Alumnos a 
-            JOIN Grupos g ON a.grupo_id = g.id 
-            WHERE g.maestro_id = ?;
-        `;
         
-        db.query(sqlAlumnos, [maestroId], (err, alumnos) => {
-            if (err) {
-                console.error("Error en /crear-asistencias-lote (Paso 1 - Alumnos):", err);
-                return res.status(500).json({ message: 'Error buscando alumnos.' });
-            }
+        let dateSql;
+        switch (rango) {
+            case '1-semana': dateSql = 'ASIS.fecha >= DATE_SUB(CURDATE(), INTERVAL 1 WEEK)'; break;
+            case '1-mes':    dateSql = 'ASIS.fecha >= DATE_SUB(CURDATE(), INTERVAL 1 MONTH)'; break;
+            case '3-meses':  dateSql = 'ASIS.fecha >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)'; break;
+            case '6-meses':  dateSql = 'ASIS.fecha >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)'; break;
+            case '1-anio':   dateSql = 'ASIS.fecha >= DATE_SUB(CURDATE(), INTERVAL 1 YEAR)'; break;
+            default: return res.status(400).json({ message: 'Rango inválido.' });
+        }
 
-            if (alumnos.length === 0) {
-                console.log("--- No se encontraron alumnos para este maestro. ---");
-                return res.status(404).json({ message: 'No se encontraron alumnos para este maestro. Crea alumnos primero.' });
-            }
+        const sql = `
+            SELECT A.nombre, A.apellidoPaterno, A.apellidoMaterno,
+            SUM(CASE WHEN ASIS.presente = 0 THEN 1 ELSE 0 END) as faltas_directas,
+            SUM(CASE WHEN ASIS.presente = 2 THEN 1 ELSE 0 END) as retardos
+            FROM Alumnos AS A JOIN Grupos AS G ON A.grupo_id = G.id 
+            LEFT JOIN Asistencia AS ASIS ON A.id = ASIS.alumno_id 
+            WHERE A.grupo_id = ? AND G.maestro_id = ? AND (${dateSql})
+            GROUP BY A.id HAVING faltas_directas > 0 OR retardos > 0
+            ORDER BY faltas_directas DESC;
+        `;
 
-            console.log(`--- Encontrados ${alumnos.length} alumnos. Generando ~${alumnos.length * 5} registros... ---`);
-
-            // --- PASO 2: Preparar las 5 fechas de prueba (una para cada filtro) ---
-            const hoy = new Date();
-            const fechasPrueba = [
-                new Date(new Date().setDate(hoy.getDate() - 3)),    // "1-semana"
-                new Date(new Date().setDate(hoy.getDate() - 15)),   // "1-mes"
-                new Date(new Date().setMonth(hoy.getMonth() - 2)),  // "3-meses"
-                new Date(new Date().setMonth(hoy.getMonth() - 4)),  // "6-meses"
-                new Date(new Date().setMonth(hoy.getMonth() - 8))   // "1-anio"
-            ];
-
-            // --- PASO 3: Generar el lote de ~2500 asistencias ---
-            const asistenciasParaCrear = [];
-            
-            alumnos.forEach(alumno => {
-                const alumno_id = alumno.id;
-                
-                fechasPrueba.forEach(fecha => {
-                    // 90% de probabilidad de asistencia (1), 10% de falta (0)
-                    const presente = Math.random() < 0.9 ? 1 : 0;
-                    asistenciasParaCrear.push([alumno_id, fecha, presente]);
-                });
-            });
-
-            // --- PASO 4: Insertar todos los registros de golpe ---
-            const sqlInsert = 'INSERT INTO Asistencia (alumno_id, fecha, presente) VALUES ?';
-            
-            db.query(sqlInsert, [asistenciasParaCrear], (errInsert, resultInsert) => {
-                if (errInsert) {
-                    console.error("Error en /crear-asistencias-lote (Paso 4 - Insert):", errInsert);
-                    return res.status(500).json({ message: 'Error insertando los registros de asistencia.' });
-                }
-
-                console.log(`--- ¡ÉXITO! ${resultInsert.affectedRows} registros de asistencia creados. ---`);
-                res.status(201).json({
-                    message: `¡ÉXITO! Se crearon ${resultInsert.affectedRows} registros de asistencia para tus ${alumnos.length} alumnos.`,
-                });
-            });
+        db.query(sql, [grupoId, maestroId], (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error reporte.' });
+            const data = results.map(row => ({
+                ...row,
+                total_faltas: row.faltas_directas + Math.floor(row.retardos / 3)
+            }));
+            res.status(200).json(data);
         });
     });
-    // --- FIN DEL NUEVO SCRIPT ---
 
+    app.get('/api/reporte-asistencia-general', verificarToken, (req, res) => {
+        const { grupoId, rango } = req.query;
+        let dateSql;
+        switch (rango) {
+            case '1-semana': dateSql = 'fecha >= DATE_SUB(CURDATE(), INTERVAL 1 WEEK)'; break;
+            case '1-mes':    dateSql = 'fecha >= DATE_SUB(CURDATE(), INTERVAL 1 MONTH)'; break;
+            case '3-meses':  dateSql = 'fecha >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)'; break;
+            case '6-meses':  dateSql = 'fecha >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)'; break;
+            case '1-anio':   dateSql = 'fecha >= DATE_SUB(CURDATE(), INTERVAL 1 YEAR)'; break;
+            default: return res.status(400).json({ message: 'Rango inválido.' });
+        }
+        
+        const sqlCorrecto = `
+            SELECT a.presente, COUNT(*) as total 
+            FROM Asistencia a
+            JOIN Alumnos al ON a.alumno_id = al.id
+            WHERE al.grupo_id = ? AND (${dateSql})
+            GROUP BY a.presente
+        `;
 
-    console.log("--- server.js (MySQL Local): Rutas API definidas ---");
-
-
-    // --- RUTA CATCH-ALL ---
-    app.use((req, res) => {
-         console.log(`--- server.js (MySQL Local): Ruta no encontrada (404) - ${req.method} ${req.originalUrl} ---`);
-         res.status(404).sendFile(path.join(__dirname, '../VISTA/login.html'));
+        db.query(sqlCorrecto, [grupoId], (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error gráfica.' });
+            res.status(200).json(results);
+        });
     });
 
-    // --- MANEJADOR DE ERRORES GENERAL ---
-     app.use((err, req, res, next) => {
-        console.error("!!!!!!!! ERROR NO CAPTURADO EN RUTA !!!!!!!!");
-        console.error(err.stack);
-        res.status(500).json({ message: 'Error interno del servidor inesperado.' });
+    // ==========================================
+    //      CONSULTAS INTELIGENTES (BI)
+    // ==========================================
+    app.get('/api/consultas-avanzadas', verificarToken, (req, res) => {
+        const { tipo, fecha, busqueda } = req.query;
+        const maestroId = req.maestro.id;
+        let sql = '';
+        let params = [];
+
+        switch (tipo) {
+            // --- BUSCADOR GENERAL (GRUPOS Y ALUMNOS) ---
+            case 'busqueda_general':
+                const termino = `%${busqueda}%`;
+                // 1. Buscar Grupos
+                db.query(`SELECT * FROM Grupos WHERE maestro_id = ? AND nombre LIKE ?`, [maestroId, termino], (err, grupos) => {
+                    if (grupos.length > 0) {
+                        return res.status(200).json({ tipo: 'grupo', data: grupos });
+                    }
+                    // 2. Si no, buscar Alumnos (Nombre completo O MATRÍCULA)
+                    const sqlAlumno = `
+                        SELECT a.*, g.nombre as grupo_nombre, 
+                        (SELECT AVG(calificacion) FROM Calificaciones WHERE alumno_id = a.id) as promedio,
+                        (SELECT COUNT(*) FROM Asistencia WHERE alumno_id = a.id AND presente = 0) as faltas,
+                        (SELECT COUNT(*) FROM Participaciones WHERE alumno_id = a.id) as participaciones
+                        FROM Alumnos a JOIN Grupos g ON a.grupo_id = g.id
+                        WHERE g.maestro_id = ? 
+                        AND (CONCAT_WS(' ', a.nombre, a.apellidoPaterno, a.apellidoMaterno) LIKE ? OR a.matricula LIKE ?)
+                    `;
+                    db.query(sqlAlumno, [maestroId, termino, termino], (err2, alumnos) => {
+                        res.status(200).json({ tipo: 'alumno', data: alumnos });
+                    });
+                });
+                return; 
+
+            // --- CONSULTAS BI ---
+            case 'mejor_promedio_alumno':
+                sql = `SELECT a.nombre, a.apellidoPaterno, a.apellidoMaterno, g.nombre as grupo, AVG(c.calificacion) as valor
+                       FROM Alumnos a JOIN Grupos g ON a.grupo_id = g.id JOIN Calificaciones c ON a.id = c.alumno_id
+                       WHERE g.maestro_id = ? GROUP BY a.id ORDER BY valor DESC LIMIT 1`;
+                params = [maestroId]; break;
+
+            case 'peor_promedio_alumno':
+                sql = `SELECT a.nombre, a.apellidoPaterno, a.apellidoMaterno, g.nombre as grupo, AVG(c.calificacion) as valor
+                       FROM Alumnos a JOIN Grupos g ON a.grupo_id = g.id JOIN Calificaciones c ON a.id = c.alumno_id
+                       WHERE g.maestro_id = ? GROUP BY a.id ORDER BY valor ASC LIMIT 1`;
+                params = [maestroId]; break;
+
+            case 'mejor_grupo':
+                sql = `SELECT g.nombre as grupo, AVG(c.calificacion) as valor
+                       FROM Grupos g JOIN Calificaciones c ON g.id = c.grupo_id
+                       WHERE g.maestro_id = ? GROUP BY g.id ORDER BY valor DESC LIMIT 1`;
+                params = [maestroId]; break;
+
+            case 'mas_participaciones':
+                sql = `SELECT a.nombre, a.apellidoPaterno, a.apellidoMaterno, g.nombre as grupo, COUNT(p.id) as valor
+                       FROM Alumnos a JOIN Grupos g ON a.grupo_id = g.id JOIN Participaciones p ON a.id = p.alumno_id
+                       WHERE g.maestro_id = ? GROUP BY a.id ORDER BY valor DESC LIMIT 1`;
+                params = [maestroId]; break;
+
+            case 'resumen_dia':
+                if (!fecha) return res.status(400).json({ message: 'Falta fecha.' });
+                sql = `SELECT a.nombre, a.apellidoPaterno, a.apellidoMaterno, g.nombre as grupo, asis.presente
+                       FROM Asistencia asis JOIN Alumnos a ON asis.alumno_id = a.id JOIN Grupos g ON a.grupo_id = g.id
+                       WHERE g.maestro_id = ? AND DATE(asis.fecha) = ?
+                       ORDER BY asis.presente ASC, g.nombre ASC`;
+                params = [maestroId, fecha]; break;
+
+            default:
+                return res.status(400).json({ message: 'Consulta no válida.' });
+        }
+
+        db.query(sql, params, (err, results) => {
+            if (err) return res.status(500).json({ message: 'Error en base de datos.' });
+            
+            if (tipo === 'resumen_dia') {
+                res.status(200).json(results);
+            } else {
+                res.status(200).json(results[0] || {});
+            }
+        });
     });
 
+    // Catch-all
+    app.use((req, res) => res.status(404).sendFile(path.join(__dirname, '../VISTA/login.html')));
 
-    // Iniciar el servidor
     app.listen(port, () => {
-         console.log(`--- server.js (MySQL Local): Servidor escuchando en puerto ${port} --- ¡ÉXITO!`);
+        console.log(`--- Servidor corriendo en puerto ${port} ---`);
     });
 
-} catch (initializationError) {
-    console.error("!!!!!!!! ERROR CRÍTICO AL INICIAR server.js !!!!!!!!");
-    console.error(initializationError);
-    process.exit(1);
+} catch (error) {
+    console.error("CRITICAL ERROR:", error);
 }

@@ -9,17 +9,47 @@
 <body>
     <div class="container">
         <header>
-            <a href="dashboard.html" class="button">Volver al Dashboard</a>
-            <a href="#" id="cerrarSesion" class="button">Cerrar Sesión</a>
+            <h1 id="nombre-grupo-gestion">Gestionar Grupo</h1>
+            <div style="display: flex; gap: 10px;">
+                <a href="dashboard.html" class="button btn-secundario">Volver</a>
+                <button id="cerrarSesion" class="button">Cerrar Sesión</button>
+            </div>
         </header>
 
-        <section id="gestion-alumnos-card">
-            <h1 id="nombre-grupo-gestion"></h1>
-            <div id="alumnos-gestion-lista">
-                </div>
-            <p id="mensaje-gestion" class="mensaje"></p>
-        </section>
+        <div class="dashboard-layout" style="grid-template-columns: 1fr;"> <main>
+                <section class="form-card">
+                    <h2>📋 Lista de Alumnos y Participaciones</h2>
+                    <p style="color: #64748b; font-size: 0.9rem; margin-bottom: 20px;">
+                        Usa los botones para sumar participaciones o ver el detalle.
+                    </p>
+                    <div id="alumnos-gestion-lista" class="table-container" style="border: none; box-shadow: none;">
+                        <p style="padding: 20px;">Cargando...</p>
+                    </div>
+                </section>
+
+                <section class="form-card" style="border-top: 5px solid #ef4444; margin-top: 40px; background-color: #fef2f2;">
+                    <h2 style="color: #991b1b; border-bottom-color: #fee2e2;">⚠️ Zona de Peligro: Eliminar Alumno</h2>
+                    <p style="color: #7f1d1d; margin-bottom: 15px;">
+                        Si eliminas a un alumno, se borrará <strong>permanentemente</strong> junto con sus calificaciones, asistencias y participaciones.
+                    </p>
+                    
+                    <form id="form-eliminar-alumno" style="display: flex; gap: 15px; align-items: flex-end; flex-wrap: wrap;">
+                        <div style="flex: 1; min-width: 250px;">
+                            <label for="select-alumno-eliminar" style="color: #991b1b;">Selecciona el alumno a eliminar:</label>
+                            <select id="select-alumno-eliminar" style="border-color: #fca5a5; background-color: white;">
+                                <option value="">-- Seleccionar Alumno --</option>
+                            </select>
+                        </div>
+                        <button type="submit" class="button" style="background-color: #ef4444; color: white; width: auto; box-shadow: 0 4px 6px rgba(239, 68, 68, 0.3);">
+                            🗑️ Eliminar Definitivamente
+                        </button>
+                    </form>
+                </section>
+            </main>
+        </div>
     </div>
+
+    <div id="modal-container"></div>
 
     <script src="js/gestion.js" type="module"></script>
 </body>
